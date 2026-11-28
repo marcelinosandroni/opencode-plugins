@@ -50,6 +50,7 @@ ctx.event.subscribe({
 ```text
 request  = um passo de modelo (session.step.*)
 turn     = uma execução (session.execution.*), com zero ou mais requests
+           numerada dentro da própria sessão (#1, #2, …)
 session  = agrupamento de turnos, com totais do servidor quando disponíveis
 ```
 

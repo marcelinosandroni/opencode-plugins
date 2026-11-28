@@ -341,7 +341,6 @@ export class UsageTracker {
   /** Usage per calendar day, newest last, kept for `maxDays` days. */
   private readonly days = new Map<string, DayBucket>()
   private readonly dayFormatter: Intl.DateTimeFormat
-  private turnCounter = 0
 
   constructor(startedAt = Date.now(), limits: TrackerLimits = { maxTurnsPerSession: 50, maxRequests: 1_000 }) {
     this.trackedSince = startedAt
@@ -512,7 +511,8 @@ export class UsageTracker {
 
   startTurn(sessionID: string, at: number): TurnRecord {
     const session = this.session(sessionID, at)
-    const index = ++this.turnCounter
+    /** The turn number within its own session, so reports read `#1, #2, …` per session. */
+    const index = session.turnCount + 1
     const turn: TurnRecord = {
       index,
       sessionID,

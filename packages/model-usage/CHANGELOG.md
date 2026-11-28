@@ -8,6 +8,12 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 Nenhuma mudança pendente.
 
+## [0.4.1] - 2026-11-28
+
+### Corrigido
+
+- A numeração dos turnos no relatório agora é **por sessão** (`#1, #2, …` dentro de cada sessão) em vez de um contador global, que mostrava `#2` para o primeiro turno de uma sessão.
+
 ## [0.4.0] - 2026-11-28
 
 ### Adicionado
