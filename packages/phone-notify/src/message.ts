@@ -102,6 +102,7 @@ export function toolHint(input: unknown, max: number): string {
     seen.add(value)
     if (Array.isArray(value)) {
       for (const item of value) {
+        if (typeof item === "string" && item.trim()) return item
         const found = walk(item)
         if (found) return found
       }
