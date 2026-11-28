@@ -43,11 +43,25 @@ import {
   localTime,
   render,
   STATUS_WORDS,
+  toolHint,
   type Templates,
 } from "./message.js"
 import { PhoneNotify } from "./contract.js"
 
 const warn = (message: string) => console.warn(`[opencode.phone-notify] ${message}`)
+
+type ProgressOptions = {
+  enabled: boolean
+  /** Shows a snippet of the tool's input, not just its name. */
+  includeInput: boolean
+  /** Minimum spacing between progress pushes of the same session. */
+  minIntervalMs: number
+  /** Cap per run, so a long turn cannot buzz the phone all afternoon. */
+  maxPerTurn: number
+  /** How many characters of the input hint survive. */
+  inputLimit: number
+  body: string
+}
 
 type Options = {
   enabled: boolean
@@ -64,16 +78,35 @@ type Options = {
   phoneTtlMs: number
   /** Cap on stored pairings, so a shared server cannot accumulate them forever. */
   maxPairings: number
+  progress: ProgressOptions
 }
 
 const DEFAULTS = {
   phoneTtlMs: 30 * 24 * 60 * 60_000,
   maxPairings: 256,
   generateTimeoutMs: 30_000,
+  progress: {
+    minIntervalMs: 45_000,
+    maxPerTurn: 8,
+    inputLimit: 48,
+  },
 }
 
 const bounded = (value: unknown, fallback: number, max: number) =>
   typeof value === "number" && Number.isFinite(value) ? Math.max(1, Math.min(max, Math.floor(value))) : fallback
+
+function resolveProgress(raw: unknown): ProgressOptions {
+  const value = (raw ?? {}) as Record<string, unknown>
+  return {
+    enabled: value.enabled !== false,
+    includeInput: value.includeInput !== false,
+    minIntervalMs:
+      typeof value.minIntervalMs === "number" && value.minIntervalMs >= 0 ? value.minIntervalMs : DEFAULTS.progress.minIntervalMs,
+    maxPerTurn: bounded(value.maxPerTurn, DEFAULTS.progress.maxPerTurn, 100),
+    inputLimit: bounded(value.inputLimit, DEFAULTS.progress.inputLimit, 200),
+    body: typeof value.body === "string" && value.body.trim() ? value.body : "{tool}: {input}",
+  }
+}
 
 function resolveOptions(raw: unknown): Options {
   const value = (raw ?? {}) as Record<string, unknown>
@@ -114,6 +147,7 @@ function resolveOptions(raw: unknown): Options {
         ? value.phoneTtlDays * 24 * 60 * 60_000
         : DEFAULTS.phoneTtlMs,
     maxPairings: bounded(value.maxPairings, DEFAULTS.maxPairings, 4096),
+    progress: resolveProgress(value.progress),
   }
 }
 
@@ -198,6 +232,10 @@ export default Plugin.define({
     const controller = new AbortController()
     const storage = ctx.storage as unknown as PluginStorage
     const startedAt = new Map<string, number>()
+    /** Tool call id → the session and tool name, from `tool.input.started`. */
+    const callNames = new Map<string, { sessionID: string; name: string }>()
+    const lastProgressAt = new Map<string, number>()
+    const progressCount = new Map<string, number>()
 
     const getSession = (sessionID: string): Promise<SessionLike> =>
       (ctx.session.get({ sessionID }, { signal: controller.signal }) as Promise<SessionLike>).catch(() => undefined)
@@ -511,6 +549,43 @@ export default Plugin.define({
         .catch(() => warn("could not register the notify_phone tool"))
     }
 
+    // ---- progress pushes --------------------------------------------------
+
+    /** One push mid-run, saying which tool is executing and with what hint. */
+    const pushProgress = async (sessionID: string, tool: string, input: unknown): Promise<void> => {
+      const now = Date.now()
+      const last = lastProgressAt.get(sessionID) ?? 0
+      if (now - last < options.progress.minIntervalMs) return
+      const count = progressCount.get(sessionID) ?? 0
+      if (count >= options.progress.maxPerTurn) return
+      const phone = await phoneFor(sessionID)
+      if (!phone) return
+      const hint = options.progress.includeInput ? toolHint(input, options.progress.inputLimit) : ""
+      const body = render(options.progress.body, {
+        session: "",
+        status: "",
+        duration: "",
+        time: "",
+        date: "",
+        tool,
+        input: hint,
+      }).trim()
+      if (!body) return
+      const session = await sessions.get(sessionID)
+      const payload = buildPayload({
+        title: clip(session?.title ?? "OpenCode", HARD_LIMITS.title),
+        body,
+        sessionID: phone.sessionID,
+        status: "succeeded",
+      })
+      const result = await push(phone.url, payload)
+      if (result.status === 410) await forget(phone.sessionID, phone.url)
+      if (result.sent) {
+        lastProgressAt.set(sessionID, now)
+        progressCount.set(sessionID, count + 1)
+      }
+    }
+
     // ---- event loop -------------------------------------------------------
 
     void (async () => {
@@ -518,6 +593,31 @@ export default Plugin.define({
         for await (const event of ctx.event.subscribe({ signal: controller.signal })) {
           if (controller.signal.aborted) break
           switch (event.type) {
+            case "session.execution.started": {
+              if (startedAt.size > 500) startedAt.clear()
+              startedAt.set(event.data.sessionID, event.created)
+              progressCount.delete(event.data.sessionID)
+              break
+            }
+            case "session.tool.input.started": {
+              callNames.set(event.data.id, { sessionID: event.data.sessionID, name: event.data.name })
+              if (callNames.size > 500) {
+                for (const [key] of callNames) {
+                  callNames.delete(key)
+                  if (callNames.size <= 250) break
+                }
+              }
+              break
+            }
+            case "session.tool.called": {
+              if (!options.progress.enabled) break
+              const call = callNames.get(event.data.id)
+              const session = await sessions.get(event.data.sessionID)
+              // Subagents inherit the phone binding: their tools would double-buzz parallel work.
+              if (!call || !session || session.parentID) break
+              void pushProgress(event.data.sessionID, call.name, event.data.input).catch(() => undefined)
+              break
+            }
             case "session.inbox.enqueued": {
               if (event.data.item.type !== "user") break
               const url = accept(notificationMetadata(event.data.item.payload?.metadata)?.callbackURL)
@@ -534,11 +634,6 @@ export default Plugin.define({
               const key = `pending:${event.data.sessionID}`
               const pending = await get<PendingRecord>(key)
               if (pending?.inboxID === event.data.inboxID) await drop(key)
-              break
-            }
-            case "session.execution.started": {
-              if (startedAt.size > 500) startedAt.clear()
-              startedAt.set(event.data.sessionID, event.created)
               break
             }
             case "session.execution.succeeded":

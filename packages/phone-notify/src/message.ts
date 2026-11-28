@@ -25,6 +25,10 @@ export type TemplateContext = {
   time: string
   /** Local date, `DD/MM/YYYY`. */
   date: string
+  /** The tool executing right now (progress pushes only). */
+  tool?: string
+  /** A short hint of the tool's input (progress pushes only). */
+  input?: string
 }
 
 export type Templates = {
@@ -83,4 +87,39 @@ export function localDate(at: number): string {
   const day = String(now.getDate()).padStart(2, "0")
   const month = String(now.getMonth() + 1).padStart(2, "0")
   return `${day}/${month}/${now.getFullYear()}`
+}
+
+/**
+ * A short, single-line hint of what a tool call is doing, taken from its
+ * input: the first meaningful string among the usual argument names, with
+ * whitespace collapsed and clipped. Never returns control characters.
+ */
+export function toolHint(input: unknown, max: number): string {
+  const preferred = ["command", "filePath", "path", "file", "description", "query", "pattern", "url", "prompt", "skill", "agent"]
+  const seen = new Set<unknown>()
+  const walk = (value: unknown): string | undefined => {
+    if (value === null || typeof value !== "object" || seen.has(value)) return undefined
+    seen.add(value)
+    if (Array.isArray(value)) {
+      for (const item of value) {
+        const found = walk(item)
+        if (found) return found
+      }
+      return undefined
+    }
+    const record = value as Record<string, unknown>
+    for (const key of preferred) {
+      const candidate = record[key]
+      if (typeof candidate === "string" && candidate.trim()) return candidate
+    }
+    for (const candidate of Object.values(record)) {
+      if (typeof candidate === "string" && candidate.trim()) return candidate
+      const found = walk(candidate)
+      if (found) return found
+    }
+    return undefined
+  }
+  const hint = walk(input)
+  if (!hint) return ""
+  return clip(hint.replace(/[\p{C}]/gu, " "), max)
 }

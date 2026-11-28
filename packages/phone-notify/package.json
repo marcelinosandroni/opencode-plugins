@@ -1,6 +1,6 @@
 {
   "name": "opencode-phone-notify",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "description": "OpenCode V2 plugin that pushes notifications to a phone: configurable completion alerts and a notify_phone tool",
   "keywords": [
     "opencode",

@@ -58,6 +58,14 @@ Todas as opções são opcionais.
 | `titleLimit` / `bodyLimit` | `number` | `40` / `140` | Limites do texto (tetos de 80/1000 — o relay aceita até ~2700 bytes por box). |
 | `phoneTtlDays` | `number` | `30` | Quanto tempo uma sessão guarda o callback do telefone. |
 | `maxPairings` | `number` | `256` | Teto de pareamentos armazenados. |
+| `progress.enabled` | `boolean` | `true` | **Push de progresso**: ao executar cada ferramenta, um push dizendo o que o agente está fazendo agora. |
+| `progress.includeInput` | `boolean` | `true` | Mostra um trecho do argumento da ferramenta (ex.: o comando do bash), não só o nome. |
+| `progress.minIntervalMs` | `number` | `45000` | Espaçamento mínimo entre pushes de progresso da mesma sessão. |
+| `progress.maxPerTurn` | `number` | `8` | Teto de pushes de progresso por turno. |
+| `progress.inputLimit` | `number` | `48` | Tamanho do trecho do argumento. |
+| `progress.body` | `string` | `{tool}: {input}` | Template do corpo do push de progresso. |
+
+O push de progresso usa o mesmo canal cifrado e o mesmo telefone da sessão (ou de um ancestral). Subagentes não geram progresso — só o turno principal, para não dobbrar o apito em trabalho paralelo. O aviso de conclusão do turno continua vindo no fim, independentemente dos progressos.
 
 ### Placeholders dos templates
 
