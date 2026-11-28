@@ -207,10 +207,46 @@ Com o plugin [`opencode-phone-notify`](https://github.com/marcelinosandroni/open
 | `at` | `"20:00"` | Hora do envio (`HH:MM` no fuso escolhido). Se o servidor estiver fora do ar na hora, envia no primeiro check depois dela. |
 | `timeZone` | fuso do servidor | Fuso IANA para a hora e para os contadores do dia (`America/Sao_Paulo`, por exemplo). |
 | `title` / `body` | ver acima | Templates com placeholders. |
+| `topModels` | `3` | Quantos modelos o placeholder `{models}` lista (por requisições). |
 
-Placeholders do corpo: `{date}`, `{time}`, `{requests}`, `{failed}`, `{errors}`, `{retries}`, `{tools}`, `{turns}`, `{input}`, `{output}`, `{reasoning}`, `{cacheRead}`, `{cacheWrite}`, `{total}`, `{cost}`.
+Placeholders do corpo: `{date}`, `{time}`, `{requests}`, `{failed}`, `{errors}`, `{retries}`, `{tools}`, `{turns}`, `{input}`, `{output}`, `{reasoning}`, `{cacheRead}`, `{cacheWrite}`, `{total}`, `{cost}` e **`{models}`** — os modelos mais movimentados do dia, por requisições (ex.: `minimax-m3.1-flash 1104 · glm-5.3-flash 84`).
 
-Os contadores do dia são buckets por calendário (guardados por 7 dias), contados com os mesmos eventos do relatório: requisições, tokens, custo, erros, retries, ferramentas e turnos. Sem o plugin de notificações instalado, o resumo não é entregue e o plugin apenas registra um aviso.
+Os contadores do dia são buckets por calendário (guardados por 7 dias, **persistidos no storage** — sobrevivem a recarregamentos), contados com os mesmos eventos do relatório e com totais **por modelo**. Sem o plugin de notificações instalado, o resumo não é entregue e o plugin apenas registra um aviso.
+
+## Resumo semanal por push
+
+```json
+"weeklySummary": {
+  "enabled": true,
+  "at": "08:00",
+  "dayOfWeek": "monday",
+  "timeZone": "America/Sao_Paulo"
+}
+```
+
+| Opção | Padrão | Descrição |
+| --- | --- | --- |
+| `enabled` | `true` | Liga/desliga o resumo semanal. |
+| `at` | `"08:00"` | Hora do envio no fuso escolhido. |
+| `dayOfWeek` | `"monday"` | Dia da semana (`sunday`…`saturday` ou 0–6). |
+| `timeZone` | o do resumo diário | Fuso IANA. |
+| `title` | `"Uso da semana · {range}"` | `{range}` vira `26/11–28/11`. |
+| `topModels` | `3` | Modelos por dia e nos totais da semana. |
+| `bodyCap` | `900` | Orçamento de caracteres do corpo. |
+
+A mensagem semanal traz o total dos 7 dias, **uma linha por dia com os modelos mais movimentados** e os totais da semana por modelo. Os 7 dias vêm dos buckets persistidos; recarregamentos não perdem o histórico da semana.
+
+## Resumos como comando (sem consumir o modelo)
+
+Os três relatórios são gerados pelo plugin e publicados como mensagem na conversa, **sem nenhuma chamada de modelo**:
+
+| Comando | Conteúdo |
+| --- | --- |
+| `/model-usage` | Relatório completo da sessão (RPM, tokens, erros por tipo, latência). |
+| `/model-usage-day` | Resumo de hoje com a tabela por modelo (req, tokens, custo). |
+| `/model-usage-week` | Resumo dos últimos 7 dias, dia a dia, com totais por modelo. |
+
+Pela ferramenta do agente, os mesmos textos saem com `model_usage` e `format: "daily"` ou `"weekly"`.
 
 `errorTypes` traz, para cada tipo de erro: `count` (total), `percentage` (participação nos erros), `rate` (participação em todas as requisições) e `perMinute` (falhas do tipo na janela de 60 s).
 

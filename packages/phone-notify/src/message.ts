@@ -4,7 +4,8 @@ import type { FinishStatus } from "./protocol.js"
 export type Limits = { title: number; body: number }
 
 export const DEFAULT_LIMITS: Limits = { title: 40, body: 140 }
-export const HARD_LIMITS: Limits = { title: 80, body: 300 }
+/** The relay's plaintext budget (~2700 bytes) leaves room for long report bodies. */
+export const HARD_LIMITS: Limits = { title: 80, body: 1000 }
 
 /** Words the `{status}` placeholder expands to. */
 export const STATUS_WORDS: Record<FinishStatus, string> = {

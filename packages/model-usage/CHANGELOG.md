@@ -8,6 +8,16 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 Nenhuma mudança pendente.
 
+## [0.5.0] - 2026-11-28
+
+### Adicionado
+
+- **Totais por modelo nos buckets diários**: cada dia guarda requisições, tokens e custo por modelo, sobrevivendo a recarregamentos (buckets persistidos no storage).
+- **`{models}` no resumo diário**: os modelos mais movimentados do dia no push das 20:00 (`topModels`, padrão 3).
+- **Resumo semanal por push**: uma linha por dia com os modelos mais movimentados e os totais da semana por modelo (`weeklySummary`, padrão segunda-feira às 08:00, corpo de até 900 caracteres).
+- **Comandos `/model-usage-day` e `/model-usage-week`**: os resumos diário e semanal publicados na conversa, gerados pelo plugin sem consumir o modelo.
+- A ferramenta `model_usage` ganhou `format: "daily"` e `"weekly"`.
+
 ## [0.4.1] - 2026-11-28
 
 ### Corrigido

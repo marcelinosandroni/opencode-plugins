@@ -3,8 +3,27 @@ import { formatCompact, formatReport } from "./format.js"
 import { modelAllowed, resolveOptions, type ResolvedOptions } from "./options.js"
 import { PhoneNotifySend, type PhoneSendResult } from "./notify.js"
 import { ModelUsage } from "./rpc.js"
-import { composeDaily, minutesOfDay, parseTimeOfDay, resolveDailyOptions } from "./summary.js"
-import { tokensFromUsage, serializeSnapshot, UsageTracker, type SnapshotScope, type UsageSnapshot } from "./usage.js"
+import {
+  composeDaily,
+  composeWeekly,
+  formatDailyText,
+  formatWeeklyText,
+  minutesOfDay,
+  parseTimeOfDay,
+  resolveDailyOptions,
+  resolveWeeklyOptions,
+  weekdayOf,
+  weekKeyOf,
+} from "./summary.js"
+import {
+  serializeDays,
+  tokensFromUsage,
+  serializeSnapshot,
+  UsageTracker,
+  type SerializedDay,
+  type SnapshotScope,
+  type UsageSnapshot,
+} from "./usage.js"
 
 const log = (level: "info" | "warn" | "error", message: string, details: Record<string, unknown> = {}) => {
   const line = `[opencode.model-usage] ${message}`
@@ -16,14 +35,17 @@ const log = (level: "info" | "warn" | "error", message: string, details: Record<
 type ToolInput = {
   scope?: "all" | "session"
   sessionID?: string
-  format?: "report" | "compact"
+  format?: "report" | "compact" | "daily" | "weekly"
 }
 
 const parseToolInput = (value: unknown): ToolInput => {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return {}
   const input = value as Record<string, unknown>
   const scope = input.scope === "all" || input.scope === "session" ? input.scope : undefined
-  const format = input.format === "compact" || input.format === "report" ? input.format : undefined
+  const format =
+    input.format === "compact" || input.format === "report" || input.format === "daily" || input.format === "weekly"
+      ? input.format
+      : undefined
   const sessionID = typeof input.sessionID === "string" && input.sessionID.length > 0 ? input.sessionID : undefined
   return { scope, format, sessionID }
 }
@@ -45,6 +67,7 @@ export default Plugin.define({
     }
 
     const daily = resolveDailyOptions((ctx.options as Record<string, unknown>)?.dailySummary)
+    const weekly = resolveWeeklyOptions((ctx.options as Record<string, unknown>)?.weeklySummary, daily.timeZone)
     const tracker = new UsageTracker(Date.now(), {
       maxTurnsPerSession: options.maxTurnsPerSession,
       maxRequests: options.maxRequests,
@@ -52,12 +75,22 @@ export default Plugin.define({
     })
     const controller = new AbortController()
 
+    // Day buckets survive plugin reloads: load what was persisted and keep
+    // saving whenever they change.
+    try {
+      const stored = (await ctx.storage.get("daily-summary:buckets")) as SerializedDay[] | undefined
+      if (Array.isArray(stored)) tracker.restoreDays(stored)
+    } catch {
+      // Without durable state the summaries only cover the current process.
+    }
+
     log("info", "enabled", {
       logInterval: options.logInterval,
       providerIDs: [...options.providerIDs],
       modelIDs: [...options.modelIDs],
       trackTools: options.trackTools,
       dailySummary: daily.enabled ? daily.at : "off",
+      weeklySummary: weekly.enabled ? `${weekly.at} (dia ${weekly.dayOfWeek})` : "off",
     })
 
     const scopeFor = (scope: ToolInput, fallbackSessionID: string): SnapshotScope => {
@@ -210,14 +243,21 @@ export default Plugin.define({
             },
             format: {
               type: "string",
-              enum: ["report", "compact"],
-              description: "report (default) prints the full breakdown; compact prints one line.",
+              enum: ["report", "compact", "daily", "weekly"],
+              description:
+                "report (default) prints the full breakdown; compact prints one line; daily prints today's summary; weekly prints the last 7 days with per-model totals.",
             },
           },
           additionalProperties: false,
         },
         execute: async (input: unknown, toolContext) => {
           const parsed = parseToolInput(input)
+          if (parsed.format === "daily") {
+            return { content: formatDailyText(daily, tracker.daySummary()) }
+          }
+          if (parsed.format === "weekly") {
+            return { content: formatWeeklyText(weekly, tracker.dayBuckets()) }
+          }
           const current = snapshot(scopeFor(parsed, toolContext.sessionID))
           const content = parsed.format === "compact" ? formatCompact(current) : formatReport(current)
           return { content }
@@ -259,6 +299,28 @@ export default Plugin.define({
           })
         },
       })
+      editor.add({
+        name: "model-usage-day",
+        description: "Resumo do dia (por modelo) — gerado pelo plugin, sem consumir o modelo",
+        execute: async (input) => {
+          await ctx.session.synthetic({
+            sessionID: input.sessionID,
+            text: formatDailyText(daily, tracker.daySummary()),
+            description: "Uso do dia",
+          })
+        },
+      })
+      editor.add({
+        name: "model-usage-week",
+        description: "Resumo dos últimos 7 dias (por dia e por modelo) — gerado pelo plugin, sem consumir o modelo",
+        execute: async (input) => {
+          await ctx.session.synthetic({
+            sessionID: input.sessionID,
+            text: formatWeeklyText(weekly, tracker.dayBuckets()),
+            description: "Uso da semana",
+          })
+        },
+      })
     })
 
     const timer =
@@ -270,64 +332,97 @@ export default Plugin.define({
           }, options.logInterval)
         : undefined
 
-    // ---- daily summary over the phone notifications plugin ----------------
+    // ---- daily and weekly summaries over the phone notifications plugin ----
 
     let summaryTimer: ReturnType<typeof setInterval> | undefined
-    if (daily.enabled) {
-      const targetMinutes = parseTimeOfDay(daily.at) ?? 20 * 60
-      let lastSentDate: string | undefined
-      let lastAttemptAt = 0
+
+    const push = async (title: string, body: string): Promise<boolean> => {
+      const client = ctx.rpc(PhoneNotifySend)
       try {
-        const stored = (await ctx.storage.get("daily-summary:last")) as { date?: string } | undefined
-        lastSentDate = stored?.date
-      } catch {
-        // Without durable state the summary may repeat once after a restart; acceptable.
+        const result = (await client.send({ title, body })) as PhoneSendResult
+        if (result.sent) return true
+        log("warn", "summary was not delivered", { targets: result.targets })
+        await ctx.storage
+          .set("summary:last-attempt", { at: Date.now(), error: `not delivered (${result.targets} targets)` })
+          .catch(() => undefined)
+        return false
+      } catch (cause) {
+        const error = cause instanceof Error ? cause.message : String(cause)
+        log("warn", `summary could not be sent: ${error}`)
+        await ctx.storage.set("summary:last-attempt", { at: Date.now(), error }).catch(() => undefined)
+        return false
       }
+    }
 
-      const send = async (): Promise<boolean> => {
-        const client = ctx.rpc(PhoneNotifySend)
-        const bucket = tracker.daySummary()
-        const message = composeDaily(daily, bucket)
-        try {
-          const result = (await client.send({ title: message.title, body: message.body })) as PhoneSendResult
-          if (result.sent) return true
-          log("warn", "daily summary was not delivered", { targets: result.targets })
-          await ctx.storage
-            .set("daily-summary:last-attempt", { date: tracker.dayKeyOf(Date.now()), error: `not delivered (${result.targets} targets)` })
-            .catch(() => undefined)
-          return false
-        } catch (cause) {
-          const error = cause instanceof Error ? cause.message : String(cause)
-          log("warn", `daily summary could not be sent: ${error}`)
-          await ctx.storage
-            .set("daily-summary:last-attempt", { date: tracker.dayKeyOf(Date.now()), error })
-            .catch(() => undefined)
-          return false
-        }
+    let lastPersistedDays = ""
+    const persistDaysIfChanged = async (): Promise<void> => {
+      const current = JSON.stringify(serializeDays(tracker.dayBuckets()))
+      if (current === lastPersistedDays) return
+      lastPersistedDays = current
+      await ctx.storage.set("daily-summary:buckets", JSON.parse(current) as never).catch(() => undefined)
+    }
+
+    let lastSentDate: string | undefined
+    let lastSentWeek: string | undefined
+    let dailyAttemptAt = 0
+    let weeklyAttemptAt = 0
+    try {
+      const storedDaily = (await ctx.storage.get("daily-summary:last")) as { date?: string } | undefined
+      lastSentDate = storedDaily?.date
+      const storedWeekly = (await ctx.storage.get("weekly-summary:last")) as { week?: string } | undefined
+      lastSentWeek = storedWeekly?.week
+    } catch {
+      // Without durable state a summary may repeat once after a restart.
+    }
+
+    const dailyTick = async (): Promise<void> => {
+      const now = Date.now()
+      const date = tracker.dayKeyOf(now)
+      if (lastSentDate === date) return
+      if (minutesOfDay(now, daily.timeZone) < parseTimeOfDay(daily.at)!) return
+      // A failing relay must not be retried every tick.
+      if (now - dailyAttemptAt < 10 * 60_000) return
+      dailyAttemptAt = now
+      const message = composeDaily(daily, tracker.daySummary(), now)
+      if (await push(message.title, message.body)) {
+        lastSentDate = date
+        await ctx.storage.set("daily-summary:last", { date }).catch(() => undefined)
       }
+    }
 
-      const tick = async (): Promise<void> => {
-        const now = Date.now()
-        const date = tracker.dayKeyOf(now)
-        if (lastSentDate === date) return
-        if (minutesOfDay(now, daily.timeZone) < targetMinutes) return
-        // A failing relay must not be retried every tick.
-        if (now - lastAttemptAt < 10 * 60_000) return
-        lastAttemptAt = now
-        if (await send()) {
-          lastSentDate = date
-          await ctx.storage.set("daily-summary:last", { date }).catch(() => undefined)
-        }
+    const weeklyTick = async (): Promise<void> => {
+      const now = Date.now()
+      if (weekdayOf(now, weekly.timeZone) !== weekly.dayOfWeek) return
+      if (minutesOfDay(now, weekly.timeZone) < parseTimeOfDay(weekly.at)!) return
+      const week = weekKeyOf(now, weekly.timeZone)
+      if (lastSentWeek === week) return
+      if (now - weeklyAttemptAt < 10 * 60_000) return
+      weeklyAttemptAt = now
+      const message = composeWeekly(weekly, tracker.dayBuckets(), now)
+      if (await push(message.title, message.body)) {
+        lastSentWeek = week
+        await ctx.storage.set("weekly-summary:last", { week }).catch(() => undefined)
       }
+    }
 
+    const tick = async (): Promise<void> => {
+      await persistDaysIfChanged()
+      if (daily.enabled) await dailyTick()
+      if (weekly.enabled) await weeklyTick()
+    }
+
+    if (daily.enabled || weekly.enabled) {
       summaryTimer = setInterval(() => {
-        void tick().catch(() => undefined)
+        void tick().catch((cause) => log("warn", `summary tick failed: ${cause instanceof Error ? cause.message : String(cause)}`))
       }, 30_000)
       // The first check runs right away, so a server started after the
       // scheduled time sends the summary it missed instead of waiting a day.
-      void tick().catch((cause) => log("warn", `daily summary tick failed: ${cause instanceof Error ? cause.message : String(cause)}`))
+      void tick().catch((cause) => log("warn", `summary tick failed: ${cause instanceof Error ? cause.message : String(cause)}`))
       await ctx.storage
-        .set("daily-summary:armed", { at: daily.at, timeZone: daily.timeZone ?? "system", target: targetMinutes })
+        .set("daily-summary:armed", {
+          daily: daily.enabled ? daily.at : "off",
+          weekly: weekly.enabled ? `${weekly.at} (dia ${weekly.dayOfWeek})` : "off",
+        })
         .catch(() => undefined)
     }
 

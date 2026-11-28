@@ -242,6 +242,13 @@ export type TrackerLimits = {
   timeZone?: string
 }
 
+/** One model's slice of a calendar day. */
+export type DayModel = {
+  requests: number
+  tokens: TokenTotals
+  cost: number
+}
+
 /** One calendar day of usage, in the tracker's time zone. */
 export type DayBucket = {
   date: string
@@ -255,6 +262,8 @@ export type DayBucket = {
   turns: number
   tokens: TokenTotals
   cost: number
+  /** Totals per model, keyed by `providerID/modelID`. */
+  models: Map<string, DayModel>
 }
 
 export const MINUTE = 60_000
@@ -309,6 +318,14 @@ function dayFormatter(timeZone?: string): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", day: "2-digit" })
 }
 
+function copyDay(bucket: DayBucket): DayBucket {
+  return {
+    ...bucket,
+    tokens: { ...bucket.tokens },
+    models: new Map([...bucket.models].map(([key, model]) => [key, { ...model, tokens: { ...model.tokens } }])),
+  }
+}
+
 function emptyDay(date: string): DayBucket {
   return {
     date,
@@ -322,7 +339,58 @@ function emptyDay(date: string): DayBucket {
     turns: 0,
     tokens: emptyTokens(),
     cost: 0,
+    models: new Map(),
   }
+}
+
+/** The day's slice of one model, created when missing. */
+function dayModelOf(day: DayBucket, key: string): DayModel {
+  let model = day.models.get(key)
+  if (!model) {
+    model = { requests: 0, tokens: emptyTokens(), cost: 0 }
+    day.models.set(key, model)
+  }
+  return model
+}
+
+/** JSON-friendly day bucket, for persisting the buckets across reloads. */
+export type SerializedDay = Omit<DayBucket, "models"> & {
+  models: { key: string; requests: number; tokens: TokenTotals; cost: number }[]
+}
+
+export function serializeDays(days: Iterable<DayBucket>): SerializedDay[] {
+  return [...days].map((bucket) => ({
+    ...bucket,
+    models: [...bucket.models].map(([key, model]) => ({ key, ...model })),
+  }))
+}
+
+export function loadDays(serialized: SerializedDay[]): Map<string, DayBucket> {
+  const days = new Map<string, DayBucket>()
+  for (const bucket of serialized) {
+    if (typeof bucket?.date !== "string") continue
+    const restored = emptyDay(bucket.date)
+    restored.requests = bucket.requests ?? 0
+    restored.failedRequests = bucket.failedRequests ?? 0
+    restored.errors = bucket.errors ?? 0
+    restored.executionErrors = bucket.executionErrors ?? 0
+    restored.retries = bucket.retries ?? 0
+    restored.toolCalls = bucket.toolCalls ?? 0
+    restored.toolFailures = bucket.toolFailures ?? 0
+    restored.turns = bucket.turns ?? 0
+    restored.tokens = { ...emptyTokens(), ...(bucket.tokens ?? {}) }
+    restored.cost = bucket.cost ?? 0
+    for (const model of bucket.models ?? []) {
+      if (typeof model?.key !== "string") continue
+      restored.models.set(model.key, {
+        requests: model.requests ?? 0,
+        tokens: { ...emptyTokens(), ...(model.tokens ?? {}) },
+        cost: model.cost ?? 0,
+      })
+    }
+    days.set(bucket.date, restored)
+  }
+  return days
 }
 
 /**
@@ -369,7 +437,19 @@ export class UsageTracker {
   daySummary(dateKey?: string): DayBucket {
     const date = dateKey ?? this.dayKeyOf(Date.now())
     const bucket = this.days.get(date)
-    return bucket ? { ...bucket, tokens: { ...bucket.tokens } } : emptyDay(date)
+    return bucket ? copyDay(bucket) : emptyDay(date)
+  }
+
+  /** Copies of every day kept in memory, oldest first. */
+  dayBuckets(): DayBucket[] {
+    return [...this.days.values()].sort((left, right) => left.date.localeCompare(right.date)).map(copyDay)
+  }
+
+  /** Replaces the in-memory days — used to survive plugin reloads. */
+  restoreDays(serialized: SerializedDay[]): void {
+    const restored = loadDays(serialized)
+    for (const [date, bucket] of restored) this.days.set(date, bucket)
+    this.trimDays()
   }
 
   /** The days kept in memory, oldest first. */
@@ -479,6 +559,10 @@ export class UsageTracker {
     const day = this.day(input.endedAt)
     day.tokens = sumTokens(day.tokens, request.tokens)
     day.cost += request.cost
+    const dayModel = dayModelOf(day, `${request.providerID}/${request.modelID}`)
+    dayModel.requests += 1
+    dayModel.tokens = sumTokens(dayModel.tokens, request.tokens)
+    dayModel.cost += request.cost
     if (errorType !== undefined) {
       session.failedRequests += 1
       session.errors += 1

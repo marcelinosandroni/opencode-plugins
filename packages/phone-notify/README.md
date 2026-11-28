@@ -55,7 +55,7 @@ Todas as opções são opcionais.
 | `tool` | `boolean` | `true` | Registra a ferramenta `notify_phone`. |
 | `relayOrigins` | `string[]` | relay oficial | Origens aceitas para callbacks. |
 | `allowHTTP` | `boolean` | `false` | Permite HTTP para relays locais **listados** em `relayOrigins`. |
-| `titleLimit` / `bodyLimit` | `number` | `40` / `140` | Limites do texto (tetos de 80/300). |
+| `titleLimit` / `bodyLimit` | `number` | `40` / `140` | Limites do texto (tetos de 80/1000 — o relay aceita até ~2700 bytes por box). |
 | `phoneTtlDays` | `number` | `30` | Quanto tempo uma sessão guarda o callback do telefone. |
 | `maxPairings` | `number` | `256` | Teto de pareamentos armazenados. |
 
