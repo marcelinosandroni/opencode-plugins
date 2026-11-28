@@ -1,0 +1,52 @@
+{
+  "name": "opencode-phone-notify",
+  "version": "0.1.0",
+  "description": "OpenCode V2 plugin that pushes notifications to a phone: configurable completion alerts and a notify_phone tool",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "notifications",
+    "push",
+    "ios"
+  ],
+  "homepage": "https://github.com/marcelinosandroni/opencode-plugins/tree/main/packages/phone-notify#readme",
+  "bugs": {
+    "url": "https://github.com/marcelinosandroni/opencode-plugins/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/marcelinosandroni/opencode-plugins.git",
+    "directory": "packages/phone-notify"
+  },
+  "license": "MIT",
+  "author": "Marcelino Sandroni",
+  "type": "module",
+  "exports": {
+    ".": "./index.ts",
+    "./protocol": "./src/protocol.ts",
+    "./rpc": "./src/contract.ts"
+  },
+  "files": [
+    "index.ts",
+    "src"
+  ],
+  "scripts": {
+    "check": "npm run typecheck && npm test",
+    "test": "tsx --test test/*.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.4.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  }
+}
