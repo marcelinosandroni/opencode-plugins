@@ -175,17 +175,11 @@ export default Plugin.define({
       return
     }
 
-    // The server loads every plugin more than once on startup (observed: all
-    // packages appear 2-3x in the load log). Each load would create its own
-    // event subscription and post twice. The loads share one process (one
-    // globalThis), so the first instance claims the slot and the rest no-op.
-    const CLAIM = "__opencode_turn_retro_claimed__"
-    if ((globalThis as Record<string, unknown>)[CLAIM]) {
-      log("info", "duplicate load detected — skipping second subscription")
-      return
-    }
-    ;(globalThis as Record<string, unknown>)[CLAIM] = true
-    log("info", "setup: claim taken")
+    // NOTE: the server loads every plugin 2-3x per startup. A globalThis claim
+    // was tried to keep a single subscription, but it can poison the run (the
+    // claiming load may be discarded by the host, blocking the real one).
+    // Duplicate posts are prevented by alreadyPosted() at post time instead.
+    log("info", "setup: bootstrapping (all loads arm; dedupe at post time)")
 
     const controller = new AbortController()
     const inflight = new Set<string>()
