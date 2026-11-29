@@ -1,5 +1,6 @@
 import { Plugin } from "@opencode/plugin"
 import { resolveOptions, type ResolvedOptions } from "./options.js"
+import { PhoneNotifySend, type PhoneSendResult } from "./notify.js"
 
 const log = (level: "info" | "warn", message: string, details: Record<string, unknown> = {}) => {
   const line = `[opencode.turn-retro] ${message}`
@@ -184,9 +185,23 @@ export default Plugin.define({
       return
     }
     ;(globalThis as Record<string, unknown>)[CLAIM] = true
+    log("info", "setup: claim taken")
 
     const controller = new AbortController()
     const inflight = new Set<string>()
+
+    // Mirror to the phone: iOS renders only the chat (user+assistant), so the
+    // synthetic posts are invisible there. The push carries the same content.
+    const push = async (title: string, body: string): Promise<void> => {
+      if (!options.push) return
+      try {
+        const client = ctx.rpc(PhoneNotifySend)
+        const result = (await client.send({ title, body: body.slice(0, 900) })) as PhoneSendResult
+        if (!result?.sent) log("warn", "push not delivered", { targets: result?.targets })
+      } catch (cause) {
+        log("warn", `push failed: ${cause instanceof Error ? cause.message : String(cause)}`)
+      }
+    }
 
     const lastRunAt = async (sessionID: string): Promise<number> => {
       const stored = (await ctx.storage.get(`last-retro:${sessionID}`).catch(() => undefined)) as
@@ -240,6 +255,7 @@ export default Plugin.define({
           text,
           description: "Agentes do turno",
         })
+        void push("Agentes do turno", text.replace(/\*\*/g, "").slice(0, 900))
       } catch (cause) {
         log("warn", `agent report failed: ${cause instanceof Error ? cause.message : String(cause)}`, {
           sessionID,
@@ -275,11 +291,11 @@ export default Plugin.define({
         })
         const text = result?.text?.trim()
         let payload: string
+        const items = (!text || text === "SEM MELHORIAS") ? 0 : text.split("\n").filter((l) => l.trim()).length
         if (!text || text === "SEM MELHORIAS") {
           // Informa tambem quando nao ha melhoria: silencio seria ambiguo.
           payload = "**Retro do turno (análise em background): sem melhorias — turno limpo.**"
         } else {
-          const items = text.split("\n").filter((line) => line.trim()).length
           payload = `**Retro do turno (análise em background): ${items} melhoria(s)**\n${text}`
         }
         if (await alreadyPosted(sessionID, payload)) return
@@ -288,6 +304,7 @@ export default Plugin.define({
           text: payload,
           description: "Retro de melhoria",
         })
+        void push(`Retro do turno (${items} melhoria(s))`, payload.replace(/\*\*/g, "").slice(0, 900))
         await markRun(sessionID)
         log("info", "retro posted", { sessionID, items: text.split("\n").length })
       } catch (cause) {
@@ -304,6 +321,7 @@ export default Plugin.define({
       types: ["session.execution.succeeded"],
       signal: controller.signal,
     })
+    log("info", "setup: events subscribed")
     void (async () => {
       for await (const event of events) {
         if (event.type !== "session.execution.succeeded") continue
@@ -327,6 +345,7 @@ export default Plugin.define({
       })
     })
 
+    log("info", "setup: complete (command + events armed)")
     return async () => {
       controller.abort()
     }

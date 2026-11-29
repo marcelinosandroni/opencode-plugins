@@ -63,6 +63,7 @@ ou no `~/.config/opencode/opencode.json`:
 | --- | --- | --- |
 | `enabled` | `true` | Liga/desliga o plugin. |
 | `agentReport` | `true` | Posta o relatório de agentes do turno (agente principal + subagentes e funções). Grátis: não gasta modelo. |
+| `push` | `true` | Espelha relatório e retro como push notification via o RPC do `phone-notify`. Necessário porque o app iOS só renderiza o chat (user+assistente) — posts sintéticos ficam invisíveis lá. |
 | `cooldownMs` | `120000` | Intervalo mínimo entre retrospectivas da mesma sessão (evita ruído em turnos triviais). |
 | `minMessages` | `3` | Sessões com poucas mensagens são ignoradas. |
 | `maxItems` | `5` | Máximo de linhas de melhoria pedidas ao analista. |
