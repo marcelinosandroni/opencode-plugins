@@ -176,6 +176,30 @@ export default Plugin.define({
       await ctx.storage.set(`last-retro:${sessionID}`, { at: Date.now() }).catch(() => undefined)
     }
 
+    /** Skips the post when the identical text is already the last synthetic
+     * message. Guards against double-posted events (e.g. a plugin loaded
+     * twice by the server on startup). */
+    const alreadyPosted = async (
+      sessionID: string,
+      text: string,
+    ): Promise<boolean> => {
+      try {
+        const messages = (await ctx.session
+          .context({ sessionID }, { signal: controller.signal })
+          .catch(() => undefined)) as ReadonlyArray<MessageLike> | undefined
+        if (!messages || messages.length === 0) return false
+        for (let i = messages.length - 1; i >= 0; i -= 1) {
+          const m = messages[i]
+          if (m?.type === "synthetic") {
+            return typeof m.text === "string" && m.text.trim() === text.trim()
+          }
+        }
+        return false
+      } catch {
+        return false
+      }
+    }
+
     /** Cheap, instant bookkeeping: who worked this turn, doing what. */
     const reportAgents = async (sessionID: string): Promise<void> => {
       if (!options.agentReport) return
@@ -187,6 +211,7 @@ export default Plugin.define({
         const usage = agentUsage(turnSlice(messages))
         const text = agentReport(usage)
         if (!text) return
+        if (await alreadyPosted(sessionID, text)) return
         await ctx.session.synthetic({
           sessionID,
           text,
@@ -227,10 +252,11 @@ export default Plugin.define({
         })
         const text = result?.text?.trim()
         if (!text || text === "SEM MELHORIAS") return
-
+        const payload = `**Retro do turno (análise em background):**\n${text}`
+        if (await alreadyPosted(sessionID, payload)) return
         await ctx.session.synthetic({
           sessionID,
-          text: `**Retro do turno (análise em background):**\n${text}`,
+          text: payload,
           description: "Retro de melhoria",
         })
         await markRun(sessionID)

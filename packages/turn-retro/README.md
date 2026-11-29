@@ -75,6 +75,12 @@ ou no `~/.config/opencode/opencode.json`:
 
 ## Notas de comportamento
 
+- **Deduplicação:** antes de postar, o plugin confere se a última mensagem
+  sintética já tem o mesmo texto e não repete. Motivo: em algumas versões do
+  server, os plugins são carregados em duplicidade no startup (cada carga cria
+  um subscriber de eventos), o que postaria duas vezes. O dedupe torna o
+  comportamento idempotente independente da causa.
+
 - Sessões de subagente (`parentID` presente) são ignoradas: o retro é do dono
   da conversa, não de cada worker.
 - Falhas são silenciosas por natureza (log `warn`)，nunca quebram o chat.
