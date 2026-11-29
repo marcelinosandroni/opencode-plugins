@@ -24,8 +24,8 @@ const instructions = (maxItems: number): string =>
 
 // ---------------------------------------------------------------- digest ----
 
-type PartLike = { type?: string; text?: string; name?: string; state?: { input?: unknown } }
-type MessageLike = {
+export type PartLike = { type?: string; text?: string; name?: string; id?: string; state?: { input?: unknown } }
+export type MessageLike = {
   type?: string
   text?: string
   content?: unknown
@@ -48,7 +48,7 @@ const textOf = (message: MessageLike): string => {
     .join(" ")
 }
 
-const toolCalls = (message: MessageLike): PartLike[] => {
+export const toolCalls = (message: MessageLike): PartLike[] => {
   const parts = Array.isArray(message.content) ? message.content : []
   return parts.filter(
     (part): part is PartLike =>
@@ -84,12 +84,13 @@ type SubUse = { agent: string; description: string }
 type AgentUse = { agent: string; tools: Map<string, number>; steps: number }
 
 /** Extracts, from this turn's messages, who worked and doing what. */
-const agentUsage = (messages: ReadonlyArray<MessageLike>): {
+export const agentUsage = (messages: ReadonlyArray<MessageLike>): {
   agents: AgentUse[]
   subs: SubUse[]
 } => {
   const byAgent = new Map<string, AgentUse>()
   const subs: SubUse[] = []
+  const seen = new Set<string>()
   for (const m of messages) {
     if (m.type !== "assistant") continue
     const agent = str(m.agent) ?? "principal"
@@ -101,6 +102,11 @@ const agentUsage = (messages: ReadonlyArray<MessageLike>): {
     entry.steps += 1
     for (const call of toolCalls(m)) {
       const name = str(call.name) ?? "tool"
+      const id = str(call.id)
+      if (id) {
+        if (seen.has(id)) continue // retry duplicate of the same call
+        seen.add(id)
+      }
       entry.tools.set(name, (entry.tools.get(name) ?? 0) + 1)
       if (name === "subagent") {
         const input = inputOf(call)
@@ -120,10 +126,13 @@ const toolsSummary = (tools: Map<string, number>): string =>
     .join(", ")
 
 /** One-line-per-agent roster of the turn. Empty string when nothing notable. */
-const agentReport = (usage: { agents: AgentUse[]; subs: SubUse[] }): string => {
+export const agentReport = (usage: { agents: AgentUse[]; subs: SubUse[] }): string => {
   const { agents, subs } = usage
-  const toolCount = agents.reduce((sum, a) => sum + a.steps, 0)
-  if (toolCount === 0 && subs.length === 0) return ""
+  const toolTotal = agents.reduce(
+    (sum, a) => sum + [...a.tools.values()].reduce((s, n) => s + n, 0),
+    0,
+  )
+  if (toolTotal === 0 && subs.length === 0) return ""
   const lines: string[] = [`**Turno — agentes: ${agents.length + (subs.length ? 1 : 0)}**`]
   for (const a of agents) {
     const tools = toolsSummary(a.tools)
@@ -146,7 +155,7 @@ const agentReport = (usage: { agents: AgentUse[]; subs: SubUse[] }): string => {
 }
 
 /** Messages belonging to the current turn: from the last user message onward. */
-const turnSlice = (messages: ReadonlyArray<MessageLike>): ReadonlyArray<MessageLike> => {
+export const turnSlice = (messages: ReadonlyArray<MessageLike>): ReadonlyArray<MessageLike> => {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     if (messages[i]?.type === "user") return messages.slice(i)
   }
@@ -161,6 +170,17 @@ export default Plugin.define({
       log("info", "disabled by configuration")
       return
     }
+
+    // The server loads every plugin more than once on startup (observed: all
+    // packages appear 2-3x in the load log). Each load would create its own
+    // event subscription and post twice. The loads share one process (one
+    // globalThis), so the first instance claims the slot and the rest no-op.
+    const CLAIM = "__opencode_turn_retro_claimed__"
+    if ((globalThis as Record<string, unknown>)[CLAIM]) {
+      log("info", "duplicate load detected — skipping second subscription")
+      return
+    }
+    ;(globalThis as Record<string, unknown>)[CLAIM] = true
 
     const controller = new AbortController()
     const inflight = new Set<string>()

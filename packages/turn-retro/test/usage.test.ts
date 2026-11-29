@@ -1,0 +1,44 @@
+import { test } from "node:test"
+import assert from "node:assert/strict"
+import { agentUsage, agentReport, turnSlice } from "../src/index.js"
+
+const toolPart = (id: string, name: string) => ({ type: "tool", id, name, state: { input: {} } })
+const subPart = (id: string, agent: string, description: string) => ({
+  type: "tool",
+  id,
+  name: "subagent",
+  state: { input: { agent, description } },
+})
+
+test("counts tools per agent and dedupes retry duplicates by call id", () => {
+  const messages = [
+    { type: "user", text: "faça algo" },
+    { type: "assistant", agent: "build", content: [toolPart("c1", "shell"), toolPart("c2", "read")] },
+    // retry artifact: same call id posted twice
+    { type: "assistant", agent: "build", content: [toolPart("c1", "shell"), toolPart("c3", "edit")] },
+    { type: "assistant", agent: "build", content: [toolPart("c1", "shell")] },
+  ]
+  const usage = agentUsage(turnSlice(messages))
+  const build = usage.agents.find((a) => a.agent === "build")!
+  assert.equal(build.tools.get("shell"), 1)
+  assert.equal(build.tools.get("read"), 1)
+  assert.equal(build.tools.get("edit"), 1)
+})
+
+test("lists subagents with their descriptions", () => {
+  const messages = [
+    { type: "user", text: "orquestre" },
+    { type: "assistant", agent: "build", content: [subPart("s1", "explore", "varrer repo")] },
+    { type: "assistant", agent: "build", content: [subPart("s2", "general", "shard A"), subPart("s3", "general", "shard B")] },
+  ]
+  const usage = agentUsage(turnSlice(messages))
+  assert.equal(usage.subs.length, 3)
+  const report = agentReport(usage)
+  assert.match(report, /subagente `general` ×2/)
+  assert.match(report, /"shard A"/)
+  assert.match(report, /agentes: 2/)
+})
+
+test("empty turn produces no report", () => {
+  assert.equal(agentReport(agentUsage([{ type: "assistant", agent: "build" }])), "")
+})

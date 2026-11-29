@@ -33,3 +33,4 @@ test("agentReport default true and parseable", () => {
   assert.equal(o.agentReport, true)
   assert.equal(resolveOptions({ agentReport: false }).agentReport, false)
 })
+

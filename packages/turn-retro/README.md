@@ -75,6 +75,16 @@ ou no `~/.config/opencode/opencode.json`:
 
 ## Notas de comportamento
 
+- **Carga única garantida:** o server carrega todo plugin mais de uma vez no
+  startup (observado: todos os packages aparecem 2-3x no log). A primeira
+  instância Claim um slot em `globalThis`; as demais não subscrevem — sem
+  posts duplicados por construção (além do dedupe por texto).
+- **Deduplicação de conteúdo:** antes de postar, o plugin confere se a última
+  mensagem sintética já tem o mesmo texto e não repete.
+- **Tool calls são contadas por ID:** retries do provider duplicam partes de
+  tool call nas mensagens; a contagem ignora o mesmo `id` repetido, então o
+  número de `shell×N` é o real, não o inflado por retry.
+
 - **Deduplicação:** antes de postar, o plugin confere se a última mensagem
   sintética já tem o mesmo texto e não repete. Motivo: em algumas versões do
   server, os plugins são carregados em duplicidade no startup (cada carga cria
