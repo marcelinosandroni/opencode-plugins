@@ -27,3 +27,9 @@ test("ignores malformed model", () => {
   const o = resolveOptions({ model: { id: 42 } })
   assert.equal(o.model, undefined)
 })
+
+test("agentReport default true and parseable", () => {
+  const o = resolveOptions({})
+  assert.equal(o.agentReport, true)
+  assert.equal(resolveOptions({ agentReport: false }).agentReport, false)
+})

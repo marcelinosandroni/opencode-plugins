@@ -3,6 +3,8 @@
 
 export type ResolvedOptions = {
   enabled: boolean
+  /** Post an agent roster (who worked, doing what) at the end of every turn. */
+  agentReport: boolean
   /** Minimum time between retrospectives for the same session. */
   cooldownMs: number
   /** Skip sessions with fewer than this many messages (avoids noise on pings). */
@@ -17,6 +19,7 @@ export type ResolvedOptions = {
 
 const DEFAULTS: ResolvedOptions = {
   enabled: true,
+  agentReport: true,
   cooldownMs: 120_000,
   minMessages: 3,
   maxItems: 5,
@@ -42,6 +45,7 @@ export function resolveOptions(raw: unknown): ResolvedOptions {
       : undefined
   return {
     enabled: bool(value.enabled, DEFAULTS.enabled),
+    agentReport: bool(value.agentReport, DEFAULTS.agentReport),
     cooldownMs: int(value.cooldownMs, DEFAULTS.cooldownMs, 0, 3_600_000),
     minMessages: int(value.minMessages, DEFAULTS.minMessages, 1, 100),
     maxItems: int(value.maxItems, DEFAULTS.maxItems, 1, 20),

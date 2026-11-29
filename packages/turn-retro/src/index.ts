@@ -22,10 +22,14 @@ const instructions = (maxItems: number): string =>
     "Se não houver melhoria real, responda exatamente: SEM MELHORIAS",
   ].join("\n")
 
+// ---------------------------------------------------------------- digest ----
+
+type PartLike = { type?: string; text?: string; name?: string; state?: { input?: unknown } }
 type MessageLike = {
   type?: string
   text?: string
   content?: unknown
+  agent?: string
   tokens?: { output?: number }
 }
 
@@ -35,9 +39,8 @@ const textOf = (message: MessageLike): string => {
   return parts
     .map((part) => {
       if (part && typeof part === "object") {
-        const p = part as { type?: string; text?: string; name?: string }
+        const p = part as PartLike
         if (p.type === "text" && typeof p.text === "string") return p.text
-        if (p.type === "tool" && typeof p.name === "string") return `[tool:${p.name}]`
       }
       return ""
     })
@@ -45,7 +48,23 @@ const textOf = (message: MessageLike): string => {
     .join(" ")
 }
 
-/** Builds a compact, bounded digest of the session for the analyst. */
+const toolCalls = (message: MessageLike): PartLike[] => {
+  const parts = Array.isArray(message.content) ? message.content : []
+  return parts.filter(
+    (part): part is PartLike =>
+      !!part && typeof part === "object" && (part as PartLike).type === "tool",
+  )
+}
+
+const inputOf = (part: PartLike): Record<string, unknown> => {
+  const input = part.state?.input
+  return input && typeof input === "object" ? (input as Record<string, unknown>) : {}
+}
+
+const str = (value: unknown): string | undefined =>
+  typeof value === "string" && value.trim() ? value.trim() : undefined
+
+/** Compact, bounded digest of the interaction for the analyst. */
 const digest = (messages: ReadonlyArray<MessageLike>, maxChars: number): string => {
   const lines: string[] = []
   for (const m of messages) {
@@ -57,6 +76,81 @@ const digest = (messages: ReadonlyArray<MessageLike>, maxChars: number): string 
   let text = lines.slice(-40).join("\n")
   if (text.length > maxChars) text = `...\n${text.slice(-maxChars)}`
   return text
+}
+
+// ------------------------------------------------------------ agent usage ---
+
+type SubUse = { agent: string; description: string }
+type AgentUse = { agent: string; tools: Map<string, number>; steps: number }
+
+/** Extracts, from this turn's messages, who worked and doing what. */
+const agentUsage = (messages: ReadonlyArray<MessageLike>): {
+  agents: AgentUse[]
+  subs: SubUse[]
+} => {
+  const byAgent = new Map<string, AgentUse>()
+  const subs: SubUse[] = []
+  for (const m of messages) {
+    if (m.type !== "assistant") continue
+    const agent = str(m.agent) ?? "principal"
+    let entry = byAgent.get(agent)
+    if (!entry) {
+      entry = { agent, tools: new Map(), steps: 0 }
+      byAgent.set(agent, entry)
+    }
+    entry.steps += 1
+    for (const call of toolCalls(m)) {
+      const name = str(call.name) ?? "tool"
+      entry.tools.set(name, (entry.tools.get(name) ?? 0) + 1)
+      if (name === "subagent") {
+        const input = inputOf(call)
+        const sub = str(input.agent) ?? "subagente"
+        const desc = str(input.description) ?? "sem descrição"
+        subs.push({ agent: sub, description: desc })
+      }
+    }
+  }
+  return { agents: [...byAgent.values()], subs }
+}
+
+const toolsSummary = (tools: Map<string, number>): string =>
+  [...tools.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([name, count]) => `${name}×${count}`)
+    .join(", ")
+
+/** One-line-per-agent roster of the turn. Empty string when nothing notable. */
+const agentReport = (usage: { agents: AgentUse[]; subs: SubUse[] }): string => {
+  const { agents, subs } = usage
+  const toolCount = agents.reduce((sum, a) => sum + a.steps, 0)
+  if (toolCount === 0 && subs.length === 0) return ""
+  const lines: string[] = [`**Turno — agentes: ${agents.length + (subs.length ? 1 : 0)}**`]
+  for (const a of agents) {
+    const tools = toolsSummary(a.tools)
+    lines.push(`• \`${a.agent}\` — ${tools || "sem ferramentas"}`)
+  }
+  if (subs.length) {
+    const grouped = new Map<string, string[]>()
+    for (const s of subs) {
+      const list = grouped.get(s.agent) ?? []
+      list.push(s.description)
+      grouped.set(s.agent, list)
+    }
+    for (const [agent, descs] of grouped) {
+      const total = descs.length
+      const shown = descs.slice(0, 3).map((d) => `"${d}"`).join(", ")
+      lines.push(`• subagente \`${agent}\` ×${total} — ${shown}${total > 3 ? ", …" : ""}`)
+    }
+  }
+  return lines.join("\n")
+}
+
+/** Messages belonging to the current turn: from the last user message onward. */
+const turnSlice = (messages: ReadonlyArray<MessageLike>): ReadonlyArray<MessageLike> => {
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    if (messages[i]?.type === "user") return messages.slice(i)
+  }
+  return messages.slice(-12)
 }
 
 export default Plugin.define({
@@ -80,6 +174,29 @@ export default Plugin.define({
 
     const markRun = async (sessionID: string): Promise<void> => {
       await ctx.storage.set(`last-retro:${sessionID}`, { at: Date.now() }).catch(() => undefined)
+    }
+
+    /** Cheap, instant bookkeeping: who worked this turn, doing what. */
+    const reportAgents = async (sessionID: string): Promise<void> => {
+      if (!options.agentReport) return
+      try {
+        const messages = (await ctx.session
+          .context({ sessionID }, { signal: controller.signal })
+          .catch(() => undefined)) as ReadonlyArray<MessageLike> | undefined
+        if (!messages) return
+        const usage = agentUsage(turnSlice(messages))
+        const text = agentReport(usage)
+        if (!text) return
+        await ctx.session.synthetic({
+          sessionID,
+          text,
+          description: "Agentes do turno",
+        })
+      } catch (cause) {
+        log("warn", `agent report failed: ${cause instanceof Error ? cause.message : String(cause)}`, {
+          sessionID,
+        })
+      }
     }
 
     /** Runs the analysis in the BACKGROUND: never blocks the chat. */
@@ -137,6 +254,7 @@ export default Plugin.define({
         if (event.type !== "session.execution.succeeded") continue
         const sessionID = (event.data as { sessionID?: string }).sessionID
         if (!sessionID) continue
+        void reportAgents(sessionID).catch(() => undefined)
         void runRetro(sessionID, false).catch(() => undefined)
       }
     })().catch((cause) =>

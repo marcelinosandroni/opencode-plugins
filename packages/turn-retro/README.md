@@ -6,6 +6,11 @@ melhorias acionáveis **no chat atual**, sem atrapalhar o trabalho em andamento.
 
 ## O que faz
 
+0. **Relatório de agentes (grátis, todo turno):** ao fim de cada turno, sem
+   chamar modelo nenhum, o plugin lê as mensagens do turno e posta quem
+   trabalhou e fazendo o quê — agente principal com contagem de ferramentas e
+   cada subagente spawnado com sua descrição. Assim você sempre vê quantos
+   agentes entraram em cena e suas funções.
 1. Observa o evento `session.execution.succeeded` (fim de turno).
 2. Em plano separado (nunca bloqueia o chat), monta um digest compacto da
    interação: mensagens do usuário, respostas do agente e ferramentas usadas.
@@ -18,6 +23,23 @@ Foco da análise: erros cometidos e como evitá-los, trabalho repetido que uma
 skill/script evitaria, skills ou ferramentas do harness que merecem
 atualização, e oportunidades de orquestração (subagentes, paralelismo, perfil
 de modelo) não aproveitadas.
+
+## Exemplo de saída no chat
+
+```
+**Turno — agentes: 3**
+• `build` — shell×6, read×3, edit×2
+• subagente `explore` ×1 — "localizar handlers de API"
+• subagente `general` ×2 — "rodar benchmark shard A", "rodar health check"
+```
+
+Logo depois (se houver melhoria real e o cooldown permitir):
+
+```
+**Retro do turno (análise em background):**
+alto: rodar health.py antes do code.py evita 40min de timeouts em modelos lentos
+médio: documentar na skill o limite por modelo medido hoje
+```
 
 ## Instalação
 
@@ -40,6 +62,7 @@ ou no `~/.config/opencode/opencode.json`:
 | Opção | Default | O que faz |
 | --- | --- | --- |
 | `enabled` | `true` | Liga/desliga o plugin. |
+| `agentReport` | `true` | Posta o relatório de agentes do turno (agente principal + subagentes e funções). Grátis: não gasta modelo. |
 | `cooldownMs` | `120000` | Intervalo mínimo entre retrospectivas da mesma sessão (evita ruído em turnos triviais). |
 | `minMessages` | `3` | Sessões com poucas mensagens são ignoradas. |
 | `maxItems` | `5` | Máximo de linhas de melhoria pedidas ao analista. |
