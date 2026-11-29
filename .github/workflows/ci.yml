@@ -15,6 +15,7 @@ jobs:
           - phone-notify
           - nvidia-retry
           - queue-followups
+          - turn-retro
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
