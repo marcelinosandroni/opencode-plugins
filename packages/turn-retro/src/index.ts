@@ -322,17 +322,6 @@ export default Plugin.define({
       signal: controller.signal,
     })
     log("info", "setup: events subscribed")
-    void (async () => {
-      for await (const event of events) {
-        if (event.type !== "session.execution.succeeded") continue
-        const sessionID = (event.data as { sessionID?: string }).sessionID
-        if (!sessionID) continue
-        void reportAgents(sessionID).catch(() => undefined)
-        void runRetro(sessionID, false).catch(() => undefined)
-      }
-    })().catch((cause) =>
-      log("warn", `event loop ended: ${cause instanceof Error ? cause.message : String(cause)}`),
-    )
 
     // ---- comando manual: /retro -------------------------------------------
     await ctx.command.transform((editor) => {
@@ -345,9 +334,22 @@ export default Plugin.define({
       })
     })
 
-    log("info", "setup: complete (command + events armed)")
-    return async () => {
-      controller.abort()
+    log("info", "setup: complete — blocking on the event stream")
+
+    // The plugin host tears the event stream down when setup RETURNS (matches
+    // opencode-model-usage, which never returns: it blocks on the for-await).
+    // Blocking here is what keeps the subscription alive; the abort signal
+    // (fires on unload) ends the stream and lets setup finish.
+    try {
+      for await (const event of events) {
+        if (event.type !== "session.execution.succeeded") continue
+        const sessionID = (event.data as { sessionID?: string }).sessionID
+        if (!sessionID) continue
+        void reportAgents(sessionID).catch(() => undefined)
+        void runRetro(sessionID, false).catch(() => undefined)
+      }
+    } catch (cause) {
+      log("warn", `event loop ended: ${cause instanceof Error ? cause.message : String(cause)}`)
     }
   },
 })
