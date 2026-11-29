@@ -154,10 +154,13 @@ export const agentReport = (usage: { agents: AgentUse[]; subs: SubUse[] }): stri
   return lines.join("\n")
 }
 
-/** Messages belonging to the current turn: from the last user message onward. */
+/** Messages belonging to the current turn. The turn starts after the last
+ * boundary marker: a user message or an "idle" marker (the server emits one
+ * when a turn ends). Falls back to the last few messages. */
 export const turnSlice = (messages: ReadonlyArray<MessageLike>): ReadonlyArray<MessageLike> => {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
-    if (messages[i]?.type === "user") return messages.slice(i)
+    const type = messages[i]?.type
+    if (type === "user" || type === "idle") return messages.slice(i + 1)
   }
   return messages.slice(-12)
 }

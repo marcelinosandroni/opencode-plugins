@@ -42,3 +42,24 @@ test("lists subagents with their descriptions", () => {
 test("empty turn produces no report", () => {
   assert.equal(agentReport(agentUsage([{ type: "assistant", agent: "build" }])), "")
 })
+
+test("turnSlice starts after the last boundary (user or idle marker)", () => {
+  const older = { type: "assistant", agent: "build", content: [{ type: "tool", id: "old1", name: "shell", state: {} }] }
+  const idle = { type: "idle" }
+  const current = { type: "assistant", agent: "build", content: [{ type: "tool", id: "new1", name: "shell", state: {} }] }
+  const slice = turnSlice([older, idle, current])
+  assert.equal(slice.length, 1)
+  assert.equal(agentUsage(slice).agents[0]?.tools.get("shell"), 1)
+})
+
+test("turnSlice without user messages uses idle boundary, not last-12 fallback", () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({
+    type: "assistant",
+    agent: "build",
+    content: [{ type: "tool", id: `c${i}`, name: "shell", state: {} }],
+  }))
+  const idle = { type: "idle" }
+  const last = { type: "assistant", agent: "build", content: [{ type: "tool", id: "z", name: "shell", state: {} }] }
+  const slice = turnSlice([...many, idle, last])
+  assert.equal(agentUsage(slice).agents[0]?.tools.get("shell"), 1)
+})
