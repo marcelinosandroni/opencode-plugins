@@ -64,10 +64,10 @@ const inputOf = (part: PartLike): Record<string, unknown> => {
 const str = (value: unknown): string | undefined =>
   typeof value === "string" && value.trim() ? value.trim() : undefined
 
-/** Compact, bounded digest of the interaction for the analyst. */
+/** Compact, bounded digest of the CURRENT turn (via turnSlice) for the analyst. */
 const digest = (messages: ReadonlyArray<MessageLike>, maxChars: number): string => {
   const lines: string[] = []
-  for (const m of messages) {
+  for (const m of turnSlice(messages)) {
     if (m.type === "user" || m.type === "assistant") {
       const t = textOf(m).trim()
       if (t) lines.push(`${m.type === "user" ? "usuário" : "agente"}: ${t}`)
