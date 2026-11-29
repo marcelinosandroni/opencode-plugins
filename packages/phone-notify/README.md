@@ -58,7 +58,9 @@ Todas as opções são opcionais.
 | `titleLimit` / `bodyLimit` | `number` | `40` / `140` | Limites do texto (tetos de 80/1000 — o relay aceita até ~2700 bytes por box). |
 | `phoneTtlDays` | `number` | `30` | Quanto tempo uma sessão guarda o callback do telefone. |
 | `maxPairings` | `number` | `256` | Teto de pareamentos armazenados. |
-| `progress.enabled` | `boolean` | `true` | **Push de progresso**: ao executar cada ferramenta, um push dizendo o que o agente está fazendo agora. |
+| `progress.enabled` | `boolean` | `true` | **Progresso ao vivo**: ao executar cada ferramenta, anuncia o que o agente está fazendo agora. |
+| `progress.toChat` | `boolean` | `true` | Publica o progresso **dentro do chat da sessão** (aparece no aplicativo em vez do "working"). |
+| `progress.toPhone` | `boolean` | `true` | Manda o progresso também como push para a tela bloqueada. |
 | `progress.includeInput` | `boolean` | `true` | Mostra um trecho do argumento da ferramenta (ex.: o comando do bash), não só o nome. |
 | `progress.minIntervalMs` | `number` | `45000` | Espaçamento mínimo entre pushes de progresso da mesma sessão. |
 | `progress.maxPerTurn` | `number` | `8` | Teto de pushes de progresso por turno. |

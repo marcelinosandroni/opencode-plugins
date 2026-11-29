@@ -8,6 +8,16 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 Nenhuma mudança pendente.
 
+## [0.3.0] - 2026-11-29
+
+### Adicionado
+
+- **`progress.toChat`** (padrão `true`): além do push, o progresso é publicado **dentro do chat da sessão** — cada ferramenta executada aparece ao vivo no aplicativo, no lugar do "working". `progress.toPhone` (padrão `true`) controla o push para a tela bloqueada.
+
+### Corrigido
+
+- `toolHint` passou a ler strings dentro de arrays nos argumentos das ferramentas.
+
 ## [0.2.0] - 2026-11-28
 
 ### Adicionado

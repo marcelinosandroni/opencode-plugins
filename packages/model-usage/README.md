@@ -248,6 +248,17 @@ Os três relatórios são gerados pelo plugin e publicados como mensagem na conv
 
 Pela ferramenta do agente, os mesmos textos saem com `model_usage` e `format: "daily"` ou `"weekly"`.
 
+## Resumo automático de cada turno no chat
+
+Ao fim de **cada execução**, o plugin publica na conversa os tokens usados naquele turno e os totais da sessão — gerado pelo plugin, sem chamada de modelo:
+
+```text
+Turno #1 · 2 req · in 891 · out 651 · rac 313 · cache 617.6k · $0 · 7m 15s · succeeded
+Sessão: 5 req · in 8.6M · out 292.1k · rac 196.6k · cache 158.2M · $0
+```
+
+Desligue com `"turnSummary": { "enabled": false }`. Subagentes não publicam (o resumo do turno principal cobre o trabalho deles).
+
 `errorTypes` traz, para cada tipo de erro: `count` (total), `percentage` (participação nos erros), `rate` (participação em todas as requisições) e `perMinute` (falhas do tipo na janela de 60 s).
 
 Quando `scope` é `"session"` e `sessionID` não é informado, o método devolve o erro declarado `invalid_scope` com o motivo `missing_session_id`.

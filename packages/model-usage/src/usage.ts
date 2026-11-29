@@ -445,6 +445,14 @@ export class UsageTracker {
     return [...this.days.values()].sort((left, right) => left.date.localeCompare(right.date)).map(copyDay)
   }
 
+  /** The most recently closed turn of a session, for the automatic turn summary. */
+  lastTurn(sessionID: string): TurnSnapshot | undefined {
+    const session = this.sessions.get(sessionID)
+    const turns = session?.turns ?? []
+    const turn = turns[turns.length - 1]
+    return turn ? turnSnapshot(turn, Date.now()) : undefined
+  }
+
   /** Replaces the in-memory days — used to survive plugin reloads. */
   restoreDays(serialized: SerializedDay[]): void {
     const restored = loadDays(serialized)

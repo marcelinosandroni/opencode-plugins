@@ -61,6 +61,10 @@ type ProgressOptions = {
   /** How many characters of the input hint survive. */
   inputLimit: number
   body: string
+  /** Also posts the progress line into the session chat, where the app shows "working". */
+  toChat: boolean
+  /** Also pushes the progress line to the phone's lock screen. */
+  toPhone: boolean
 }
 
 type Options = {
@@ -89,6 +93,7 @@ const DEFAULTS = {
     minIntervalMs: 45_000,
     maxPerTurn: 8,
     inputLimit: 48,
+    body: "{tool}: {input}",
   },
 }
 
@@ -105,6 +110,8 @@ function resolveProgress(raw: unknown): ProgressOptions {
     maxPerTurn: bounded(value.maxPerTurn, DEFAULTS.progress.maxPerTurn, 100),
     inputLimit: bounded(value.inputLimit, DEFAULTS.progress.inputLimit, 200),
     body: typeof value.body === "string" && value.body.trim() ? value.body : "{tool}: {input}",
+    toChat: value.toChat !== false,
+    toPhone: value.toPhone !== false,
   }
 }
 
@@ -551,15 +558,13 @@ export default Plugin.define({
 
     // ---- progress pushes --------------------------------------------------
 
-    /** One push mid-run, saying which tool is executing and with what hint. */
+    /** One announcement mid-run: a lock-screen push and/or a line in the chat. */
     const pushProgress = async (sessionID: string, tool: string, input: unknown): Promise<void> => {
       const now = Date.now()
       const last = lastProgressAt.get(sessionID) ?? 0
       if (now - last < options.progress.minIntervalMs) return
       const count = progressCount.get(sessionID) ?? 0
       if (count >= options.progress.maxPerTurn) return
-      const phone = await phoneFor(sessionID)
-      if (!phone) return
       const hint = options.progress.includeInput ? toolHint(input, options.progress.inputLimit) : ""
       const body = render(options.progress.body, {
         session: "",
@@ -571,16 +576,32 @@ export default Plugin.define({
         input: hint,
       }).trim()
       if (!body) return
-      const session = await sessions.get(sessionID)
-      const payload = buildPayload({
-        title: clip(session?.title ?? "OpenCode", HARD_LIMITS.title),
-        body,
-        sessionID: phone.sessionID,
-        status: "succeeded",
-      })
-      const result = await push(phone.url, payload)
-      if (result.status === 410) await forget(phone.sessionID, phone.url)
-      if (result.sent) {
+
+      let announced = false
+      if (options.progress.toChat) {
+        await ctx.session
+          .synthetic({ sessionID, text: body, description: "ferramenta" })
+          .then(() => {
+            announced = true
+          })
+          .catch(() => undefined)
+      }
+      if (options.progress.toPhone) {
+        const phone = await phoneFor(sessionID)
+        if (phone) {
+          const session = await sessions.get(sessionID)
+          const payload = buildPayload({
+            title: clip(session?.title ?? "OpenCode", HARD_LIMITS.title),
+            body,
+            sessionID: phone.sessionID,
+            status: "succeeded",
+          })
+          const result = await push(phone.url, payload)
+          if (result.status === 410) await forget(phone.sessionID, phone.url)
+          if (result.sent) announced = true
+        }
+      }
+      if (announced) {
         lastProgressAt.set(sessionID, now)
         progressCount.set(sessionID, count + 1)
       }

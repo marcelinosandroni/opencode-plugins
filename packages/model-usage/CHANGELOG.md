@@ -8,6 +8,12 @@ O formato segue [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/) e o 
 
 Nenhuma mudança pendente.
 
+## [0.6.0] - 2026-11-29
+
+### Adicionado
+
+- **Resumo automático do turno no chat**: quando uma execução termina, o plugin publica na conversa os tokens usados naquele turno (req, in, out, rac, cache, custo, duração, desfecho) e os totais da sessão — sem consumir o modelo (`turnSummary.enabled`, padrão `true`; subagentes não publicam).
+
 ## [0.5.0] - 2026-11-28
 
 ### Adicionado

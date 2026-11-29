@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { formatCompact, formatReport } from "./format.js"
+import { formatCompact, formatCost, formatCount, formatDuration, formatReport } from "./format.js"
 import { modelAllowed, resolveOptions, type ResolvedOptions } from "./options.js"
 import { PhoneNotifySend, type PhoneSendResult } from "./notify.js"
 import { ModelUsage } from "./rpc.js"
@@ -48,6 +48,13 @@ const parseToolInput = (value: unknown): ToolInput => {
       : undefined
   const sessionID = typeof input.sessionID === "string" && input.sessionID.length > 0 ? input.sessionID : undefined
   return { scope, format, sessionID }
+}
+
+export type TurnSummaryOptions = { enabled: boolean }
+
+function resolveTurnSummary(raw: unknown): TurnSummaryOptions {
+  const value = (raw ?? {}) as Record<string, unknown>
+  return { enabled: value.enabled !== false }
 }
 
 /**
@@ -100,6 +107,32 @@ export default Plugin.define({
     }
 
     const snapshot = (scope: SnapshotScope): UsageSnapshot => tracker.snapshot(Date.now(), scope)
+
+    // ---- automatic turn summary in the chat -------------------------------
+
+    const turnSummary = resolveTurnSummary((ctx.options as Record<string, unknown>)?.turnSummary)
+
+    /** Posts the finished turn's token usage into the chat, zero model cost. */
+    const postTurnSummary = async (sessionID: string): Promise<void> => {
+      if (!turnSummary.enabled) return
+      try {
+        const session = (await ctx.session.get({ sessionID }, { signal: controller.signal }).catch(() => undefined)) as
+          | { parentID?: string }
+          | undefined
+        if (!session || session.parentID) return
+        const turn = tracker.lastTurn(sessionID)
+        if (!turn) return
+        const totals = tracker.snapshot(Date.now(), { kind: "session", sessionID })
+        const outcome = turn.outcome ?? (turn.running ? "em andamento" : "sem desfecho")
+        const text = [
+          `Turno #${turn.index} · ${turn.requests} req · in ${formatCount(turn.tokens.input)} · out ${formatCount(turn.tokens.output)} · rac ${formatCount(turn.tokens.reasoning)} · cache ${formatCount(turn.tokens.cacheRead)} · ${formatCost(turn.cost)} · ${formatDuration(turn.durationMs ?? 0)} · ${outcome}`,
+          `Sessão: ${totals.requests} req · in ${formatCount(totals.tokens.input)} · out ${formatCount(totals.tokens.output)} · rac ${formatCount(totals.tokens.reasoning)} · cache ${formatCount(totals.tokens.cacheRead)} · ${formatCost(totals.cost)}`,
+        ].join("\n")
+        await ctx.session.synthetic({ sessionID, text, description: "Uso do turno" })
+      } catch (cause) {
+        log("warn", `could not post the turn summary: ${cause instanceof Error ? cause.message : String(cause)}`)
+      }
+    }
 
     const events = ctx.event.subscribe({
       types: [
@@ -175,15 +208,18 @@ export default Plugin.define({
             }
             case "session.execution.succeeded": {
               tracker.endTurn(event.data.sessionID, event.created, "succeeded")
+              void postTurnSummary(event.data.sessionID)
               break
             }
             case "session.execution.failed": {
               tracker.noteExecutionError(event.data.sessionID, event.data.error.type, event.created)
               tracker.endTurn(event.data.sessionID, event.created, "failed")
+              void postTurnSummary(event.data.sessionID)
               break
             }
             case "session.execution.interrupted": {
               tracker.endTurn(event.data.sessionID, event.created, "interrupted")
+              void postTurnSummary(event.data.sessionID)
               break
             }
             case "session.retry.scheduled": {
