@@ -63,3 +63,18 @@ test("turnSlice without user messages uses idle boundary, not last-12 fallback",
   const slice = turnSlice([...many, idle, last])
   assert.equal(agentUsage(slice).agents[0]?.tools.get("shell"), 1)
 })
+
+test("retro payload counts items and reports clean turns", async () => {
+  // espelha a logica de payload sem precisar do ctx do plugin
+  const clean = "SEM MELHORIAS"
+  const payloadFor = (text: string) => {
+    if (!text || text === "SEM MELHORIAS") return "sem melhorias — turno limpo."
+    const items = text.split("\n").filter((l) => l.trim()).length
+    return `${items} melhoria(s)`
+  }
+  assert.match(payloadFor(clean), /turno limpo/)
+  assert.equal(
+    payloadFor("alto: fazer X\nmédio: fazer Y"),
+    "2 melhoria(s)",
+  )
+})

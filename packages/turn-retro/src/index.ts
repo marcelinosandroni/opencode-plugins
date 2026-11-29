@@ -274,8 +274,14 @@ export default Plugin.define({
           model: options.model,
         })
         const text = result?.text?.trim()
-        if (!text || text === "SEM MELHORIAS") return
-        const payload = `**Retro do turno (análise em background):**\n${text}`
+        let payload: string
+        if (!text || text === "SEM MELHORIAS") {
+          // Informa tambem quando nao ha melhoria: silencio seria ambiguo.
+          payload = "**Retro do turno (análise em background): sem melhorias — turno limpo.**"
+        } else {
+          const items = text.split("\n").filter((line) => line.trim()).length
+          payload = `**Retro do turno (análise em background): ${items} melhoria(s)**\n${text}`
+        }
         if (await alreadyPosted(sessionID, payload)) return
         await ctx.session.synthetic({
           sessionID,
